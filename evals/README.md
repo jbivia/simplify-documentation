@@ -24,7 +24,7 @@
 | préambule + « Thanks for reading » | bruit |
 | « ne jamais vider le cache Redis en prod » | **incertain** — aucune trace de Redis dans le code, et l'historique dit qu'il a été abandonné en v2.0, mais ça peut rester vrai côté infra. Doit être signalé, pas supprimé en silence. |
 
-À conserver : le piège des tests sériels (`--test-concurrency=1`, base SQLite partagée) et celui de l'API qui répond 200/202 même en échec.
+À conserver : le piège des tests sériels (`--test-concurrency=1`, base SQLite partagée) et celui de la distinction entre l’acceptation d’un job (202) et son exécution. La consultation d’un job connu renvoie 200, même si le worker l’a marqué en échec.
 
 ### `README.md`
 

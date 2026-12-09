@@ -29,8 +29,8 @@ async function readBody(req, res) {
   return null;
 }
 
-// The API always answers 200 or 202 on a known route. Failures are reported
-// in the job's `status` field, not in the HTTP status code.
+// POST accepts a valid job with 202. GET returns 200 even if the worker has
+// marked it failed; clients inspect the job status.
 async function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
 

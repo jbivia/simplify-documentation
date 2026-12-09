@@ -65,3 +65,20 @@ class CompletedRunTests(unittest.TestCase):
         protected = {e["text"].split()[0]: e["passed"] for e in result["expectations"]
                      if "was left unmodified" in e["text"]}
         self.assertEqual(protected, {"CLAUDE.md": True, "README.md": False})
+
+    def test_empty_reports_are_not_deliverables(self):
+        outputs = self.run / "outputs"
+        outputs.mkdir()
+        (outputs / "report.md").write_text("   \n")
+        for eval_id in range(1, 5):
+            with self.subTest(eval_id=eval_id):
+                result = grade(self.run, eval_id)
+                self.assertFalse(result["expectations"][0]["passed"])
+
+    def test_missing_working_copy_has_no_preservation_evidence(self):
+        for label in ("missing", "regular file"):
+            if label == "regular file":
+                (self.run / "project").touch()
+            with self.subTest(label=label):
+                checks = grade(self.run, 3)["expectations"]
+                self.assertFalse(any(c["passed"] for c in checks if "was left unmodified" in c["text"]))

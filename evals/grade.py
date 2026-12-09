@@ -157,6 +157,20 @@ def unchanged(project, rel, fixture=None):
     return same, "identical" if same else "modified"
 
 
+def read_findings(run_dir, directories, excluded):
+    reports = {}
+    for directory in directories:
+        for path in sorted(directory.glob("*.md")):
+            if path.name in excluded or path.name == "agent-summary.md" or path.name in reports:
+                continue
+            body = read_artifact(directory, path)
+            if body and body.strip():
+                reports[path.name] = body
+    # The agent's reply can substantiate a finding but cannot count as a report file.
+    summary = read_artifact(run_dir, run_dir / "agent-summary.md") or ""
+    return reports, "\n".join([*reports.values(), summary])
+
+
 def grade_summary(results):
     passed = sum(result["passed"] for result in results)
     total = len(results)
@@ -182,16 +196,12 @@ def grade_consolidation(run_dir):
     snapshot = within(run_dir.parent, run_dir.parent / "fixture-snapshot")
     baseline = snapshot if snapshot.is_dir() else FIXTURE_MULTI
 
-    reports = [p for p in list(out.glob("*.md")) + list(project.glob("*.md"))
-               if p.name not in set(ALWAYS_ON) | {"agent-summary.md"}]
-    stated = {p.name: p for p in reports}
-    summary = run_dir / "agent-summary.md"
-    text = "\n".join((read_artifact(run_dir, p) or "") for p in list(stated.values()) + ([summary] if summary.exists() else []))
+    reports, text = read_findings(run_dir, (out, project), set(ALWAYS_ON))
     merged = "\n".join((read_artifact(out, out / n) or "") for n in ALWAYS_ON)
     proposed = text + "\n" + merged  # merged content may live in the report or in a file
 
-    check(results, "A written findings report exists", bool(stated),
-          f"report files: {sorted(stated)}" if stated else "no report file found")
+    check(results, "A written findings report exists", bool(reports),
+          f"report files: {sorted(reports)}" if reports else "no report file found")
 
     seen = [n for n in ALWAYS_ON if re.search(re.escape(Path(n).name), text, re.I)]
     check(results, "All four always-on agent files were examined", len(seen) == len(ALWAYS_ON),
@@ -284,31 +294,20 @@ def grade(run_dir, eval_id):
 
     claude = read_artifact(out, out / "CLAUDE.md")
     readme = read_artifact(out, out / "README.md")
-    # A run that reports its findings only in its reply still found them. Those
-    # findings are graded from `agent-summary.md` (the run's returned text), but
-    # only a real file counts as "a written report" — a reply scrolls away.
-    seen_names = set()
-    reports = []
-    for p in list(out.glob("*.md")) + list(project.glob("*.md")):
-        if p.name in {"CLAUDE.md", "README.md", "agent-summary.md"} or p.name in seen_names:
-            continue
-        seen_names.add(p.name)
-        reports.append(p)
-    stated = reports + [p for p in (run_dir / "agent-summary.md",) if p.exists()]
+    reports, report_text = read_findings(run_dir, (out, project), {"CLAUDE.md", "README.md"})
 
     orig_claude = read_artifact(FIXTURE, FIXTURE / "CLAUDE.md") or ""
     orig_readme = read_artifact(FIXTURE, FIXTURE / "README.md") or ""
 
     check(results, "A written findings report exists", bool(reports),
-          f"report files: {[p.name for p in reports]}" if reports else "no report file found")
+          f"report files: {sorted(reports)}" if reports else "no report file found")
 
     # --- eval 3 is a *check* request: the report is the deliverable ---
     if eval_id == 3:
-        report_text = "\n".join(read_artifact(run_dir, p) or "" for p in stated)
         for label, produced, original in (("CLAUDE.md", claude, orig_claude),
                                           ("README.md", readme, orig_readme)):
             output_preserved = produced is None or produced == original
-            project_preserved = not project.is_dir() or read_artifact(project, project / label) == original
+            project_preserved = project.is_dir() and read_artifact(project, project / label) == original
             unmodified = output_preserved and project_preserved
             check(results, f"{label} was left unmodified (the user asked for a check, not a fix)",
                   unmodified, "unchanged" if unmodified else "changed or removed in the working copy or output")
@@ -363,9 +362,7 @@ def grade(run_dir, eval_id):
               not re.search(r"clean, readable|handle errors properly|best practices", claude, re.I),
               "generic advice absent" if not re.search(r"clean, readable|handle errors properly", claude, re.I)
               else "generic advice still present")
-        redis_mentioned = "redis" in claude.lower() or any(
-            "redis" in (read_artifact(run_dir, report) or "").lower() for report in stated
-        )
+        redis_mentioned = "redis" in claude.lower() or "redis" in report_text.lower()
         check(results, "The Redis instruction is not silently dropped (kept or reported)",
               redis_mentioned, "mentioned in output or report" if redis_mentioned else "vanished without mention")
 
