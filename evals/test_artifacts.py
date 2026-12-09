@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from artifacts import read_artifact, write_report
-from grade import grade
+from grade import FIXTURE, grade
 
 
 class CompletedRunTests(unittest.TestCase):
@@ -46,3 +46,22 @@ class CompletedRunTests(unittest.TestCase):
         os.mkfifo(path)
         with self.assertRaises(ValueError):
             read_artifact(self.run, path)
+
+    def test_missing_rewrites_cannot_earn_full_marks(self):
+        outputs = self.run / "outputs"
+        outputs.mkdir()
+        (outputs / "report.md").write_text("findings")
+        for eval_id in (1, 2):
+            with self.subTest(eval_id=eval_id):
+                result = grade(self.run, eval_id)
+                self.assertGreater(result["summary"]["failed"], 0)
+
+    def test_check_only_evaluation_inspects_the_working_copy(self):
+        project = self.run / "project"
+        project.mkdir()
+        (project / "README.md").write_text("rewritten")
+        (project / "CLAUDE.md").write_bytes((FIXTURE / "CLAUDE.md").read_bytes())
+        result = grade(self.run, 3)
+        protected = {e["text"].split()[0]: e["passed"] for e in result["expectations"]
+                     if "was left unmodified" in e["text"]}
+        self.assertEqual(protected, {"CLAUDE.md": True, "README.md": False})

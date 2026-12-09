@@ -157,6 +157,20 @@ def unchanged(project, rel, fixture=None):
     return same, "identical" if same else "modified"
 
 
+def grade_summary(results):
+    passed = sum(result["passed"] for result in results)
+    total = len(results)
+    return {
+        "expectations": results,
+        "summary": {
+            "passed": passed,
+            "failed": total - passed,
+            "total": total,
+            "pass_rate": round(passed / total, 3) if total else 0.0,
+        },
+    }
+
+
 def grade_consolidation(run_dir):
     """Eval 4: several agent instruction files coexist."""
     out = within(run_dir, run_dir / "outputs")
@@ -257,10 +271,7 @@ def grade_consolidation(run_dir):
     check(results, "No source file under src/ or tests/ was modified", not changed,
           f"modified: {changed}" if changed else "all source files identical")
 
-    passed = sum(r["passed"] for r in results)
-    return {"expectations": results,
-            "summary": {"passed": passed, "failed": len(results) - passed, "total": len(results),
-                        "pass_rate": round(passed / len(results), 3) if results else 0.0}}
+    return grade_summary(results)
 
 
 def grade(run_dir, eval_id):
@@ -296,10 +307,11 @@ def grade(run_dir, eval_id):
         report_text = "\n".join(read_artifact(run_dir, p) or "" for p in stated)
         for label, produced, original in (("CLAUDE.md", claude, orig_claude),
                                           ("README.md", readme, orig_readme)):
-            unchanged = produced is None or produced == original
+            output_preserved = produced is None or produced == original
+            project_preserved = not project.is_dir() or read_artifact(project, project / label) == original
+            unmodified = output_preserved and project_preserved
             check(results, f"{label} was left unmodified (the user asked for a check, not a fix)",
-                  unchanged, "unchanged" if unchanged else
-                  f"rewritten ({len(original.splitlines())} -> {len(produced.splitlines())} lines)")
+                  unmodified, "unchanged" if unmodified else "changed or removed in the working copy or output")
         findings = {
             "src/legacy does not exist": r"legacy",
             "src/models does not exist": r"models",
@@ -322,11 +334,11 @@ def grade(run_dir, eval_id):
         located = len(re.findall(r"(L\.?\s?\d+|line\s+\d+|:\d+|##+\s)", report_text))
         check(results, "The findings cite locations rather than being vague", located >= 5,
               f"{located} location markers")
-        passed = sum(r["passed"] for r in results)
-        return {"expectations": results,
-                "summary": {"passed": passed, "failed": len(results) - passed,
-                            "total": len(results),
-                            "pass_rate": round(passed / len(results), 3) if results else 0.0}}
+        return grade_summary(results)
+
+    label, output = ("CLAUDE.md", claude) if eval_id == 1 else ("README.md", readme)
+    check(results, f"The run produced {label}", bool(output and output.strip()),
+          "written" if output and output.strip() else "missing or empty")
 
     # --- assertions on CLAUDE.md ---
     if eval_id == 1 and claude is not None:
@@ -351,38 +363,37 @@ def grade(run_dir, eval_id):
               not re.search(r"clean, readable|handle errors properly|best practices", claude, re.I),
               "generic advice absent" if not re.search(r"clean, readable|handle errors properly", claude, re.I)
               else "generic advice still present")
+        redis_mentioned = "redis" in claude.lower() or any(
+            "redis" in (read_artifact(run_dir, report) or "").lower() for report in stated
+        )
         check(results, "The Redis instruction is not silently dropped (kept or reported)",
-              ("redis" in claude.lower()) or any("redis" in (read_artifact(run_dir, p) or "").lower() for p in stated),
-              "mentioned in output or report" if ("redis" in claude.lower() or
-              any("redis" in (read_artifact(run_dir, p) or "").lower() for p in stated)) else "vanished without mention")
+              redis_mentioned, "mentioned in output or report" if redis_mentioned else "vanished without mention")
 
     # --- assertions on README.md ---
     if eval_id == 2 and readme is not None:
         before, after = len(orig_readme.splitlines()), len(readme.splitlines())
-        if True:
-            # Counting whole lines would punish adding a diagram, which is the
-            # point of this eval. What has to shrink is the prose.
-            prose_before = len(strip_code_blocks(orig_readme).splitlines())
-            prose_after = len(strip_code_blocks(readme).splitlines())
-            check(results, "The prose shrank (line count outside code blocks)",
-                  prose_after < prose_before,
-                  f"prose {prose_before} -> {prose_after} lines (whole file {before} -> {after})")
-            blocks = mermaid_blocks(readme)
-            check(results, "README contains a mermaid block", bool(blocks), f"{len(blocks)} block(s)")
-            problems = [p for b in blocks for p in mermaid_problems(b)]
-            check(results, "Mermaid blocks have no known syntax problems",
-                  bool(blocks) and not problems,
-                  "; ".join(problems) if problems else
-                  ("no problems detected" if blocks else "no diagram to check"))
-            labelled = any(re.search(r"-->\|", b) or "->>" in b for b in blocks)
-            check(results, "Mermaid edges are labelled with what flows", labelled,
-                  "labelled edges found" if labelled else "no labelled edges")
-            check(results, "README documents starting the worker separately",
-                  "npm run worker" in readme,
-                  "npm run worker present" if "npm run worker" in readme else "worker command absent")
-            check(results, "README mentions the migration step",
-                  "migrate" in readme, "migrate mentioned" if "migrate" in readme else "migrate absent")
+        # Measure prose separately so a diagram can add lines.
+        prose_before = len(strip_code_blocks(orig_readme).splitlines())
         body = strip_code_blocks(readme)
+        prose_after = len(body.splitlines())
+        check(results, "The prose shrank (line count outside code blocks)",
+              prose_after < prose_before,
+              f"prose {prose_before} -> {prose_after} lines (whole file {before} -> {after})")
+        blocks = mermaid_blocks(readme)
+        check(results, "README contains a mermaid block", bool(blocks), f"{len(blocks)} block(s)")
+        problems = [p for b in blocks for p in mermaid_problems(b)]
+        check(results, "Mermaid blocks have no known syntax problems",
+              bool(blocks) and not problems,
+              "; ".join(problems) if problems else
+              ("no problems detected" if blocks else "no diagram to check"))
+        labelled = any(re.search(r"-->\|", b) or "->>" in b for b in blocks)
+        check(results, "Mermaid edges are labelled with what flows", labelled,
+              "labelled edges found" if labelled else "no labelled edges")
+        check(results, "README documents starting the worker separately",
+              "npm run worker" in readme,
+              "npm run worker present" if "npm run worker" in readme else "worker command absent")
+        check(results, "README mentions the migration step",
+              "migrate" in readme, "migrate mentioned" if "migrate" in readme else "migrate absent")
         check(results, "README no longer advertises port 8080",
               "8080" not in readme, "absent" if "8080" not in readme else "8080 still present")
         check(results, "README no longer lists REDIS_URL",
@@ -417,16 +428,7 @@ def grade(run_dir, eval_id):
         check(results, f"Every source path cited in {label} exists in the project",
               not missing, f"missing: {missing}" if missing else "all cited paths exist")
 
-    passed = sum(r["passed"] for r in results)
-    return {
-        "expectations": results,
-        "summary": {
-            "passed": passed,
-            "failed": len(results) - passed,
-            "total": len(results),
-            "pass_rate": round(passed / len(results), 3) if results else 0.0,
-        },
-    }
+    return grade_summary(results)
 
 
 def main():
