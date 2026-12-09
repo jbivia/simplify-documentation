@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node --watch src/api/server.js",
     "worker": "node src/workers/runner.js",
-    "test": "node --test --test-concurrency=1 tests/",
+    "test": "node --test --test-concurrency=1",
     "lint": "eslint src tests",
     "format": "prettier --write .",
     "migrate": "node src/db/migrate.js"
