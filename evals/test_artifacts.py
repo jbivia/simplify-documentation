@@ -15,10 +15,33 @@ class CompletedRunTests(unittest.TestCase):
         self.run = self.root / "run"
         self.run.mkdir()
 
+    def make_link(self, path, target):
+        try:
+            path.symlink_to(target, target_is_directory=target.is_dir())
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows requires permission to create symbolic links")
+            raise
+
+    def test_parent_path_is_rejected(self):
+        with self.assertRaises(ValueError):
+            read_artifact(self.run, self.run / ".." / "outside.md")
+
+    def test_directory_is_rejected(self):
+        with self.assertRaises(ValueError):
+            read_artifact(self.run, self.run)
+
+    def test_report_replaces_previous_content(self):
+        report = self.run / "grading.json"
+        write_report(report, "previous")
+        write_report(report, "mis à jour")
+        self.assertEqual(read_artifact(self.run, report), "mis à jour")
+        self.assertEqual(list(self.run.iterdir()), [report])
+
     def test_project_directory_must_stay_inside_run(self):
         outside = self.root / "other-project"
         outside.mkdir()
-        (self.run / "project").symlink_to(outside, target_is_directory=True)
+        self.make_link(self.run / "project", outside)
         for eval_id in range(1, 5):
             with self.subTest(eval_id=eval_id), self.assertRaises(ValueError):
                 grade(self.run, eval_id)
@@ -26,7 +49,7 @@ class CompletedRunTests(unittest.TestCase):
     def test_report_input_must_stay_inside_run(self):
         source = self.root / "other.md"
         source.write_text("separate result")
-        (self.run / "agent-summary.md").symlink_to(source)
+        self.make_link(self.run / "agent-summary.md", source)
         with self.assertRaises(ValueError):
             grade(self.run, 3)
 
@@ -34,7 +57,7 @@ class CompletedRunTests(unittest.TestCase):
         original = self.root / "original.json"
         original.write_text("original")
         report = self.run / "grading.json"
-        report.symlink_to(original)
+        self.make_link(report, original)
         write_report(report, "updated")
         self.assertEqual(original.read_text(), "original")
         self.assertFalse(report.is_symlink())

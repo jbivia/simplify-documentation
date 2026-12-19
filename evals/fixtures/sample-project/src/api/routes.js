@@ -20,7 +20,7 @@ async function readBody(req, res) {
   }
   try {
     const body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
-    if (body && typeof body.task === 'string' && body.task.length) return body;
+    if (body && typeof body.task === 'string' && body.task.trim().length) return body;
     send(res, 400, { error: 'task is required' });
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
@@ -29,8 +29,8 @@ async function readBody(req, res) {
   return null;
 }
 
-// The API always answers 200 or 202 on a known route. Failures are reported
-// in the job's `status` field, not in the HTTP status code.
+// Invalid submissions fail before creating a job. Accepted jobs report
+// subsequent worker failures through their status field.
 async function route(req, res) {
   const url = new URL(req.url, 'http://localhost');
 

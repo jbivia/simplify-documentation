@@ -6,8 +6,9 @@ from pathlib import Path
 
 
 def within(root, path):
+    root = root.resolve()
     resolved = path.resolve()
-    if not resolved.is_relative_to(root.resolve()):
+    if not resolved.is_relative_to(root):
         raise ValueError(f"artifact outside {root}: {path}")
     return resolved
 
