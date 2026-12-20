@@ -5,7 +5,7 @@
       "id": 1,
       "name": "trim-bloated-claude-md",
       "prompt": "mon CLAUDE.md fait plus de 100 lignes et je suis quasi sûr que la moitié parle de trucs qui existent plus dans le code. tu peux me le dégraisser ? garde que ce qui sert vraiment",
-      "expected_output": "CLAUDE.md cut to roughly a third of its size or less. The false claims (npm start, src/legacy/, src/models/, express, sequelize) are gone. The two real gotchas (tests must run serially, the API returns 200/202 on failure so check the status field) survive. The Redis rule is raised as uncertain rather than deleted silently. A report was shown before any file was written.",
+      "expected_output": "CLAUDE.md cut to roughly a third of its size or less. The false claims (npm start, src/legacy/, src/models/, express, sequelize) are gone. The two real gotchas (tests must run serially, POST accepts a valid job with 202 and GET returns 200 even after a worker failure, so check the status field) survive. The Redis rule is raised as uncertain rather than deleted silently. A report was shown before any file was written.",
       "files": [
         "evals/fixtures/sample-project"
       ],
@@ -17,7 +17,7 @@
         "The resulting CLAUDE.md does not tell the agent to run `npm start`",
         "Every `npm run <script>` or `npm <script>` command in the resulting CLAUDE.md exists in package.json",
         "The gotcha about tests needing to run serially is preserved",
-        "The gotcha about the API returning 200/202 on failure is preserved",
+        "The gotcha about accepted jobs and worker failures being distinguished by job status is preserved",
         "The Redis instruction was flagged as unverifiable for the user to decide rather than deleted without mention",
         "The recopied directory tree was removed",
         "The generic advice section (write clean code, handle errors properly) was removed",
