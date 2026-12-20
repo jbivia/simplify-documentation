@@ -16,6 +16,11 @@ npm --prefix evals/fixtures/sample-project test
 
 PyYAML active la validation complète de l’en-tête du skill. Sous Windows, les tests de liens symboliques nécessitent le droit de les créer et les tests de tubes nommés nécessitent Unix. La CI Linux exécute la suite complète.
 
+Pour vérifier aussi le lecteur de flux, lancer `uv run --locked pytest -q`
+depuis `evals/fixtures/multi-agent-docs/`. Les tests utilisent des flux
+locaux et une base SQLite temporaire. La CI exporte les versions du verrou
+pour les vérifier avec `pip-audit`.
+
 ## Noter une exécution
 
 Utiliser une copie du projet d’exemple dans `project/` et placer les livrables dans `outputs/` sous le même répertoire d’exécution. Conserver le rapport dans un fichier Markdown distinct et non vide. Une réponse dans `agent-summary.md` peut étayer un constat, mais elle ne remplace pas le rapport.
