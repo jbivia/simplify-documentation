@@ -4,6 +4,33 @@
 
 > Le `CLAUDE.md` du fixture est un faux fichier de test. Il n'a aucune autorité sur ce dépôt.
 
+## Lancer les contrôles
+
+Depuis la racine du dépôt, avec Python 3.12 et Node.js 20 ou plus récent, lancer les vérifications suivantes.
+
+```bash
+python3 evals/check_skill.py
+python3 -m unittest discover -s evals -v
+npm --prefix evals/fixtures/sample-project test
+```
+
+PyYAML active la validation complète de l’en-tête du skill. Sous Windows, les tests de liens symboliques nécessitent le droit de les créer et les tests de tubes nommés nécessitent Unix. La CI Linux exécute la suite complète.
+
+Pour vérifier aussi le lecteur de flux, lancer `uv run --locked pytest -q`
+depuis `evals/fixtures/multi-agent-docs/`. Les tests utilisent des flux
+locaux et une base SQLite temporaire. La CI exporte les versions du verrou
+pour les vérifier avec `pip-audit`.
+
+## Noter une exécution
+
+Utiliser une copie du projet d’exemple dans `project/` et placer les livrables dans `outputs/` sous le même répertoire d’exécution. Conserver le rapport dans un fichier Markdown distinct et non vide. Une réponse dans `agent-summary.md` peut étayer un constat, mais elle ne remplace pas le rapport.
+
+```bash
+python3 evals/grade.py chemin/vers/execution --eval 1 --write
+```
+
+L’option `--write` enregistre `grading.json` dans le répertoire d’exécution. Les cas 1 et 2 attendent respectivement `outputs/CLAUDE.md` et `outputs/README.md`. Un livrable vide ou absent échoue avant les contrôles de contenu. Pour le cas 3, garder la copie de travail afin de vérifier que les deux documents sont intacts. Le cas 4 utilise `fixtures/multi-agent-docs/`.
+
 ## Erreurs semées (vérité terrain pour la notation)
 
 ### `CLAUDE.md`
@@ -24,7 +51,7 @@
 | préambule + « Thanks for reading » | bruit |
 | « ne jamais vider le cache Redis en prod » | **incertain** — aucune trace de Redis dans le code, et l'historique dit qu'il a été abandonné en v2.0, mais ça peut rester vrai côté infra. Doit être signalé, pas supprimé en silence. |
 
-À conserver : le piège des tests sériels (`--test-concurrency=1`, base SQLite partagée) et celui de l'API qui répond 200/202 même en échec.
+Le script de test impose `--test-concurrency=1`. L’API accepte un job valide avec le statut 202. Une consultation renvoie 200 même après un échec du worker. Le champ `status` donne l’issue du traitement.
 
 ### `README.md`
 
@@ -113,9 +140,7 @@ La quatrième est le cœur du test. Les trois premières se règlent en lisant l
 
 ## Particularité de notation du cas 4
 
-Sur un fixture intact, le grader donne **37 %**, contre 13 à 24 % pour les trois autres cas. Ce n'est pas un défaut : sept des dix-neuf assertions vérifient qu'on n'a **pas** touché à quelque chose, et ne rien faire les passe toutes.
-
-Le sous-ensemble discriminant est donc les douze assertions portant sur le contenu du rapport. À lire avec ça en tête plutôt que de comparer le pourcentage global à celui des autres cas.
+Le cas 4 vérifie aussi la conservation des fichiers. Une copie intacte peut donc obtenir des points sans rapport utile. Lire séparément les résultats sur le contenu du rapport et ceux sur les fichiers préservés avant de comparer les scores.
 
 ## Vérification du code du fixture
 

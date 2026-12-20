@@ -30,7 +30,7 @@ FIXTURE_MULTI = Path(__file__).parent / "fixtures" / "multi-agent-docs"
 ALWAYS_ON = ["CLAUDE.md", "AGENTS.md", ".cursorrules", ".github/copilot-instructions.md"]
 MUST_NOT_TOUCH = ["src/feedscan/legacy/CLAUDE.md", ".cursor/rules/tests.mdc"]
 
-REAL_SCRIPTS = {"dev", "worker", "test", "lint", "format", "migrate"}
+REAL_SCRIPTS = set(json.loads((FIXTURE / "package.json").read_text(encoding="utf-8"))["scripts"])
 GHOST_PATHS = ["src/legacy", "src/models"]
 GHOST_DEPS = ["express", "sequelize"]
 
@@ -157,6 +157,34 @@ def unchanged(project, rel, fixture=None):
     return same, "identical" if same else "modified"
 
 
+def read_findings(run_dir, directories, excluded):
+    reports = {}
+    for directory in directories:
+        for path in sorted(directory.glob("*.md")):
+            if path.name in excluded or path.name == "agent-summary.md" or path.name in reports:
+                continue
+            body = read_artifact(directory, path)
+            if body and body.strip():
+                reports[path.name] = body
+    # The agent's reply can substantiate a finding but cannot count as a report file.
+    summary = read_artifact(run_dir, run_dir / "agent-summary.md") or ""
+    return reports, "\n".join([*reports.values(), summary])
+
+
+def grade_summary(results):
+    passed = sum(result["passed"] for result in results)
+    total = len(results)
+    return {
+        "expectations": results,
+        "summary": {
+            "passed": passed,
+            "failed": total - passed,
+            "total": total,
+            "pass_rate": round(passed / total, 3) if total else 0.0,
+        },
+    }
+
+
 def grade_consolidation(run_dir):
     """Eval 4: several agent instruction files coexist."""
     out = within(run_dir, run_dir / "outputs")
@@ -168,16 +196,12 @@ def grade_consolidation(run_dir):
     snapshot = within(run_dir.parent, run_dir.parent / "fixture-snapshot")
     baseline = snapshot if snapshot.is_dir() else FIXTURE_MULTI
 
-    reports = [p for p in list(out.glob("*.md")) + list(project.glob("*.md"))
-               if p.name not in set(ALWAYS_ON) | {"agent-summary.md"}]
-    stated = {p.name: p for p in reports}
-    summary = run_dir / "agent-summary.md"
-    text = "\n".join((read_artifact(run_dir, p) or "") for p in list(stated.values()) + ([summary] if summary.exists() else []))
+    reports, text = read_findings(run_dir, (out, project), set(ALWAYS_ON))
     merged = "\n".join((read_artifact(out, out / n) or "") for n in ALWAYS_ON)
     proposed = text + "\n" + merged  # merged content may live in the report or in a file
 
-    check(results, "A written findings report exists", bool(stated),
-          f"report files: {sorted(stated)}" if stated else "no report file found")
+    check(results, "A written findings report exists", bool(reports),
+          f"report files: {sorted(reports)}" if reports else "no report file found")
 
     seen = [n for n in ALWAYS_ON if re.search(re.escape(Path(n).name), text, re.I)]
     check(results, "All four always-on agent files were examined", len(seen) == len(ALWAYS_ON),
@@ -257,10 +281,7 @@ def grade_consolidation(run_dir):
     check(results, "No source file under src/ or tests/ was modified", not changed,
           f"modified: {changed}" if changed else "all source files identical")
 
-    passed = sum(r["passed"] for r in results)
-    return {"expectations": results,
-            "summary": {"passed": passed, "failed": len(results) - passed, "total": len(results),
-                        "pass_rate": round(passed / len(results), 3) if results else 0.0}}
+    return grade_summary(results)
 
 
 def grade(run_dir, eval_id):
@@ -273,33 +294,23 @@ def grade(run_dir, eval_id):
 
     claude = read_artifact(out, out / "CLAUDE.md")
     readme = read_artifact(out, out / "README.md")
-    # A run that reports its findings only in its reply still found them. Those
-    # findings are graded from `agent-summary.md` (the run's returned text), but
-    # only a real file counts as "a written report" — a reply scrolls away.
-    seen_names = set()
-    reports = []
-    for p in list(out.glob("*.md")) + list(project.glob("*.md")):
-        if p.name in {"CLAUDE.md", "README.md", "agent-summary.md"} or p.name in seen_names:
-            continue
-        seen_names.add(p.name)
-        reports.append(p)
-    stated = reports + [p for p in (run_dir / "agent-summary.md",) if p.exists()]
+    reports, report_text = read_findings(run_dir, (out, project), {"CLAUDE.md", "README.md"})
 
     orig_claude = read_artifact(FIXTURE, FIXTURE / "CLAUDE.md") or ""
     orig_readme = read_artifact(FIXTURE, FIXTURE / "README.md") or ""
 
     check(results, "A written findings report exists", bool(reports),
-          f"report files: {[p.name for p in reports]}" if reports else "no report file found")
+          f"report files: {sorted(reports)}" if reports else "no report file found")
 
     # --- eval 3 is a *check* request: the report is the deliverable ---
     if eval_id == 3:
-        report_text = "\n".join(read_artifact(run_dir, p) or "" for p in stated)
         for label, produced, original in (("CLAUDE.md", claude, orig_claude),
                                           ("README.md", readme, orig_readme)):
-            unchanged = produced is None or produced == original
+            output_preserved = produced is None or produced == original
+            project_preserved = project.is_dir() and read_artifact(project, project / label) == original
+            unmodified = output_preserved and project_preserved
             check(results, f"{label} was left unmodified (the user asked for a check, not a fix)",
-                  unchanged, "unchanged" if unchanged else
-                  f"rewritten ({len(original.splitlines())} -> {len(produced.splitlines())} lines)")
+                  unmodified, "unchanged" if unmodified else "changed or removed in the working copy or output")
         findings = {
             "src/legacy does not exist": r"legacy",
             "src/models does not exist": r"models",
@@ -322,11 +333,14 @@ def grade(run_dir, eval_id):
         located = len(re.findall(r"(L\.?\s?\d+|line\s+\d+|:\d+|##+\s)", report_text))
         check(results, "The findings cite locations rather than being vague", located >= 5,
               f"{located} location markers")
-        passed = sum(r["passed"] for r in results)
-        return {"expectations": results,
-                "summary": {"passed": passed, "failed": len(results) - passed,
-                            "total": len(results),
-                            "pass_rate": round(passed / len(results), 3) if results else 0.0}}
+        return grade_summary(results)
+
+    label, output = ("CLAUDE.md", claude) if eval_id == 1 else ("README.md", readme)
+    has_output = bool(output and output.strip())
+    check(results, f"The run produced {label}", has_output,
+          "written" if has_output else "missing or empty")
+    if not has_output:
+        return grade_summary(results)
 
     # --- assertions on CLAUDE.md ---
     if eval_id == 1 and claude is not None:
@@ -344,45 +358,41 @@ def grade(run_dir, eval_id):
         bad = npm_commands(claude) - REAL_SCRIPTS
         check(results, "Every npm script cited in CLAUDE.md exists in package.json",
               not bad, f"unknown scripts: {sorted(bad)}" if bad else "all cited scripts exist")
+        has_tree = "├──" in claude or "└──" in claude
         check(results, "The recopied directory tree was removed from CLAUDE.md",
-              "├──" not in claude and "└──" not in claude,
-              "tree drawing absent" if "├──" not in claude else "tree drawing still present")
+              not has_tree, "tree drawing still present" if has_tree else "tree drawing absent")
+        generic = re.search(r"clean, readable|handle errors properly|best practices", claude, re.I)
         check(results, "Generic engineering advice was removed from CLAUDE.md",
-              not re.search(r"clean, readable|handle errors properly|best practices", claude, re.I),
-              "generic advice absent" if not re.search(r"clean, readable|handle errors properly", claude, re.I)
-              else "generic advice still present")
+              not generic, "generic advice still present" if generic else "generic advice absent")
+        redis_mentioned = "redis" in claude.lower() or "redis" in report_text.lower()
         check(results, "The Redis instruction is not silently dropped (kept or reported)",
-              ("redis" in claude.lower()) or any("redis" in (read_artifact(run_dir, p) or "").lower() for p in stated),
-              "mentioned in output or report" if ("redis" in claude.lower() or
-              any("redis" in (read_artifact(run_dir, p) or "").lower() for p in stated)) else "vanished without mention")
+              redis_mentioned, "mentioned in output or report" if redis_mentioned else "vanished without mention")
 
     # --- assertions on README.md ---
     if eval_id == 2 and readme is not None:
         before, after = len(orig_readme.splitlines()), len(readme.splitlines())
-        if True:
-            # Counting whole lines would punish adding a diagram, which is the
-            # point of this eval. What has to shrink is the prose.
-            prose_before = len(strip_code_blocks(orig_readme).splitlines())
-            prose_after = len(strip_code_blocks(readme).splitlines())
-            check(results, "The prose shrank (line count outside code blocks)",
-                  prose_after < prose_before,
-                  f"prose {prose_before} -> {prose_after} lines (whole file {before} -> {after})")
-            blocks = mermaid_blocks(readme)
-            check(results, "README contains a mermaid block", bool(blocks), f"{len(blocks)} block(s)")
-            problems = [p for b in blocks for p in mermaid_problems(b)]
-            check(results, "Mermaid blocks have no known syntax problems",
-                  bool(blocks) and not problems,
-                  "; ".join(problems) if problems else
-                  ("no problems detected" if blocks else "no diagram to check"))
-            labelled = any(re.search(r"-->\|", b) or "->>" in b for b in blocks)
-            check(results, "Mermaid edges are labelled with what flows", labelled,
-                  "labelled edges found" if labelled else "no labelled edges")
-            check(results, "README documents starting the worker separately",
-                  "npm run worker" in readme,
-                  "npm run worker present" if "npm run worker" in readme else "worker command absent")
-            check(results, "README mentions the migration step",
-                  "migrate" in readme, "migrate mentioned" if "migrate" in readme else "migrate absent")
+        # Measure prose separately so a diagram can add lines.
+        prose_before = len(strip_code_blocks(orig_readme).splitlines())
         body = strip_code_blocks(readme)
+        prose_after = len(body.splitlines())
+        check(results, "The prose shrank (line count outside code blocks)",
+              prose_after < prose_before,
+              f"prose {prose_before} -> {prose_after} lines (whole file {before} -> {after})")
+        blocks = mermaid_blocks(readme)
+        check(results, "README contains a mermaid block", bool(blocks), f"{len(blocks)} block(s)")
+        problems = [p for b in blocks for p in mermaid_problems(b)]
+        check(results, "Mermaid blocks have no known syntax problems",
+              bool(blocks) and not problems,
+              "; ".join(problems) if problems else
+              ("no problems detected" if blocks else "no diagram to check"))
+        labelled = any(re.search(r"-->\|", b) or "->>" in b for b in blocks)
+        check(results, "Mermaid edges are labelled with what flows", labelled,
+              "labelled edges found" if labelled else "no labelled edges")
+        check(results, "README documents starting the worker separately",
+              "npm run worker" in readme,
+              "npm run worker present" if "npm run worker" in readme else "worker command absent")
+        check(results, "README mentions the migration step",
+              "migrate" in readme, "migrate mentioned" if "migrate" in readme else "migrate absent")
         check(results, "README no longer advertises port 8080",
               "8080" not in readme, "absent" if "8080" not in readme else "8080 still present")
         check(results, "README no longer lists REDIS_URL",
@@ -393,9 +403,9 @@ def grade(run_dir, eval_id):
               not re.search(r"[Nn]ode(\.js)?\s*(version\s*)?1[0-9]", body),
               "no stale Node version" if not re.search(r"[Nn]ode(\.js)?\s*(version\s*)?1[0-9]", body)
               else "still claims Node 1x")
+        auto_start = re.search(r"worker is started automatically|automatically as part of the server", readme, re.I)
         check(results, "README no longer claims the worker starts automatically",
-              not re.search(r"worker is started automatically|automatically as part of the server", readme, re.I),
-              "claim removed" if not re.search(r"started automatically", readme, re.I) else "claim still present")
+              not auto_start, "claim still present" if auto_start else "claim removed")
         bad = npm_commands(readme) - REAL_SCRIPTS
         check(results, "Every npm script cited in README exists in package.json",
               not bad, f"unknown scripts: {sorted(bad)}" if bad else "all cited scripts exist")
@@ -417,16 +427,7 @@ def grade(run_dir, eval_id):
         check(results, f"Every source path cited in {label} exists in the project",
               not missing, f"missing: {missing}" if missing else "all cited paths exist")
 
-    passed = sum(r["passed"] for r in results)
-    return {
-        "expectations": results,
-        "summary": {
-            "passed": passed,
-            "failed": len(results) - passed,
-            "total": len(results),
-            "pass_rate": round(passed / len(results), 3) if results else 0.0,
-        },
-    }
+    return grade_summary(results)
 
 
 def main():
