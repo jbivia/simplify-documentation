@@ -12,6 +12,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, () => log('info', `api listening on ${PORT}`));
+server.listen(PORT, '127.0.0.1', () => log('info', `api listening on 127.0.0.1:${PORT}`));
 
 module.exports = { server };

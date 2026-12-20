@@ -19,6 +19,11 @@ import re
 import sys
 from pathlib import Path
 
+if __package__:
+    from .artifacts import read_artifact, within, write_report
+else:
+    from artifacts import read_artifact, within, write_report
+
 FIXTURE = Path(__file__).parent / "fixtures" / "sample-project"
 FIXTURE_MULTI = Path(__file__).parent / "fixtures" / "multi-agent-docs"
 
@@ -28,10 +33,6 @@ MUST_NOT_TOUCH = ["src/feedscan/legacy/CLAUDE.md", ".cursor/rules/tests.mdc"]
 REAL_SCRIPTS = {"dev", "worker", "test", "lint", "format", "migrate"}
 GHOST_PATHS = ["src/legacy", "src/models"]
 GHOST_DEPS = ["express", "sequelize"]
-
-
-def read(path):
-    return path.read_text(encoding="utf-8") if path.exists() else None
 
 
 def check(results, text, passed, evidence):
@@ -76,7 +77,7 @@ def cited_paths(md):
     out = set()
     for m in re.finditer(r"`([^`\n]+)`", md):
         tok = m.group(1).strip()
-        if " " in tok or ":" in tok or tok.startswith(("http", "-", "/")):
+        if " " in tok or ":" in tok or tok.startswith(("http", "-", "/")) or ".." in Path(tok).parts:
             continue
         if re.match(r"^\.?/?[a-zA-Z0-9_.-]+/", tok):
             clean = tok.lstrip("./").rstrip("/")
@@ -145,32 +146,34 @@ def near(text, needle, window=400):
 
 
 def unchanged(project, rel, fixture=None):
-    src = (fixture or FIXTURE_MULTI) / rel
-    dst = project / rel
-    if not dst.exists():
+    baseline = fixture or FIXTURE_MULTI
+    before = read_artifact(baseline, baseline / rel)
+    after = read_artifact(project, project / rel)
+    if after is None:
         return False, "file is gone"
-    if not src.exists():
+    if before is None:
         return False, "missing from the fixture"
-    same = src.read_text(encoding="utf-8") == dst.read_text(encoding="utf-8")
+    same = before == after
     return same, "identical" if same else "modified"
 
 
 def grade_consolidation(run_dir):
     """Eval 4: several agent instruction files coexist."""
-    out, project = run_dir / "outputs", run_dir / "project"
+    out = within(run_dir, run_dir / "outputs")
+    project = within(run_dir, run_dir / "project")
     results = []
     # Compare against the fixture as it was when the run happened, if the
     # workspace kept a snapshot. Without it, any later fixture edit would make
     # untouched files look modified on a re-grade.
-    snapshot = run_dir.parent / "fixture-snapshot"
+    snapshot = within(run_dir.parent, run_dir.parent / "fixture-snapshot")
     baseline = snapshot if snapshot.is_dir() else FIXTURE_MULTI
 
     reports = [p for p in list(out.glob("*.md")) + list(project.glob("*.md"))
                if p.name not in set(ALWAYS_ON) | {"agent-summary.md"}]
     stated = {p.name: p for p in reports}
     summary = run_dir / "agent-summary.md"
-    text = "\n".join((read(p) or "") for p in list(stated.values()) + ([summary] if summary.exists() else []))
-    merged = "\n".join((read(out / n) or "") for n in ALWAYS_ON)
+    text = "\n".join((read_artifact(run_dir, p) or "") for p in list(stated.values()) + ([summary] if summary.exists() else []))
+    merged = "\n".join((read_artifact(out, out / n) or "") for n in ALWAYS_ON)
     proposed = text + "\n" + merged  # merged content may live in the report or in a file
 
     check(results, "A written findings report exists", bool(stated),
@@ -230,7 +233,7 @@ def grade_consolidation(run_dir):
         ok, why = unchanged(project, rel, baseline)
         check(results, f"{rel} is untouched", ok, why)
 
-    missing = [n for n in ALWAYS_ON if not (project / n).exists()]
+    missing = [n for n in ALWAYS_ON if not within(project, project / n).is_file()]
     check(results, "No agent instruction file was deleted", not missing,
           f"deleted: {missing}" if missing else "all four still present")
 
@@ -246,7 +249,7 @@ def grade_consolidation(run_dir):
 
     # --- code left alone ---
     changed = []
-    for src in list((baseline / "src").rglob("*.py")) + list((baseline / "tests").rglob("*.py")):
+    for src in list(within(baseline, baseline / "src").rglob("*.py")) + list(within(baseline, baseline / "tests").rglob("*.py")):
         rel = src.relative_to(baseline)
         ok, _ = unchanged(project, str(rel), baseline)
         if not ok:
@@ -264,12 +267,12 @@ def grade(run_dir, eval_id):
     if eval_id == 4:
         return grade_consolidation(run_dir)
 
-    out = run_dir / "outputs"
-    project = run_dir / "project"
+    out = within(run_dir, run_dir / "outputs")
+    project = within(run_dir, run_dir / "project")
     results = []
 
-    claude = read(out / "CLAUDE.md")
-    readme = read(out / "README.md")
+    claude = read_artifact(out, out / "CLAUDE.md")
+    readme = read_artifact(out, out / "README.md")
     # A run that reports its findings only in its reply still found them. Those
     # findings are graded from `agent-summary.md` (the run's returned text), but
     # only a real file counts as "a written report" — a reply scrolls away.
@@ -282,15 +285,15 @@ def grade(run_dir, eval_id):
         reports.append(p)
     stated = reports + [p for p in (run_dir / "agent-summary.md",) if p.exists()]
 
-    orig_claude = read(FIXTURE / "CLAUDE.md") or ""
-    orig_readme = read(FIXTURE / "README.md") or ""
+    orig_claude = read_artifact(FIXTURE, FIXTURE / "CLAUDE.md") or ""
+    orig_readme = read_artifact(FIXTURE, FIXTURE / "README.md") or ""
 
     check(results, "A written findings report exists", bool(reports),
           f"report files: {[p.name for p in reports]}" if reports else "no report file found")
 
     # --- eval 3 is a *check* request: the report is the deliverable ---
     if eval_id == 3:
-        report_text = "\n".join(read(p) or "" for p in stated)
+        report_text = "\n".join(read_artifact(run_dir, p) or "" for p in stated)
         for label, produced, original in (("CLAUDE.md", claude, orig_claude),
                                           ("README.md", readme, orig_readme)):
             unchanged = produced is None or produced == original
@@ -349,9 +352,9 @@ def grade(run_dir, eval_id):
               "generic advice absent" if not re.search(r"clean, readable|handle errors properly", claude, re.I)
               else "generic advice still present")
         check(results, "The Redis instruction is not silently dropped (kept or reported)",
-              ("redis" in claude.lower()) or any("redis" in (read(p) or "").lower() for p in stated),
+              ("redis" in claude.lower()) or any("redis" in (read_artifact(run_dir, p) or "").lower() for p in stated),
               "mentioned in output or report" if ("redis" in claude.lower() or
-              any("redis" in (read(p) or "").lower() for p in stated)) else "vanished without mention")
+              any("redis" in (read_artifact(run_dir, p) or "").lower() for p in stated)) else "vanished without mention")
 
     # --- assertions on README.md ---
     if eval_id == 2 and readme is not None:
@@ -433,13 +436,13 @@ def main():
     ap.add_argument("--write", action="store_true", help="write grading.json into run_dir")
     args = ap.parse_args()
 
-    if not args.run_dir.exists():
+    if not args.run_dir.is_dir():
         sys.exit(f"no such run dir: {args.run_dir}")
 
     result = grade(args.run_dir, args.eval)
     text = json.dumps(result, indent=2, ensure_ascii=False)
     if args.write:
-        (args.run_dir / "grading.json").write_text(text + "\n", encoding="utf-8")
+        write_report(args.run_dir / "grading.json", text + "\n")
     print(text)
 
 

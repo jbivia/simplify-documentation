@@ -118,7 +118,7 @@ After writing a diagram, re-read it as a stranger: can you name what each arrow 
 
 A README's credibility collapses on the first command that fails. Check, against the real project:
 
-- **every command runs as written**, from a clean clone, in the order given — including the install step
+- trace each command from a clean clone in the order given, including install hooks. Run reviewed local checks in a disposable copy. Describe deployment, publication and other commands with external effects from their definitions
 - **every path mentioned exists**
 - **version numbers match the manifests** (`package.json`, `pyproject.toml`, `.nvmrc`, `Dockerfile`)
 - **every URL and internal link resolves**

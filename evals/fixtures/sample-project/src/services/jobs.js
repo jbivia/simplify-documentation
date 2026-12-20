@@ -11,7 +11,6 @@ function createJob(task, payload) {
     JSON.stringify(payload),
     'pending'
   );
-  enqueue(id);
   return { id, status: 'pending' };
 }
 

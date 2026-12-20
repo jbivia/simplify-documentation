@@ -1,0 +1,32 @@
+name: Evaluation checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check documentation and evaluation artifacts
+        run: |
+          python3 evals/check_skill.py
+          python3 -m unittest discover -s evals -v
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test the sample and audit its dependency ranges
+        working-directory: evals/fixtures/sample-project
+        run: |
+          npm test
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm audit

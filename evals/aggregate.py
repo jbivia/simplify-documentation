@@ -14,11 +14,17 @@ import statistics
 import sys
 from pathlib import Path
 
+if __package__:
+    from .artifacts import read_artifact, write_report
+else:
+    from artifacts import read_artifact, write_report
+
 CONFIGS = ["with_skill", "without_skill"]
 
 
-def load(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+def load(root, path):
+    data = read_artifact(root, path)
+    return json.loads(data) if data is not None else None
 
 
 def stats(values):
@@ -40,8 +46,8 @@ def main():
         eval_id = int(eval_dir.name.split("-")[1])
         eval_name = eval_dir.name.split("-", 2)[2]
         for config in CONFIGS:
-            grading = load(eval_dir / config / "grading.json")
-            timing = load(eval_dir / config / "timing.json") or {}
+            grading = load(iteration, eval_dir / config / "grading.json")
+            timing = load(iteration, eval_dir / config / "timing.json") or {}
             if not grading:
                 continue
             s = grading["summary"]
@@ -88,7 +94,7 @@ def main():
     }
 
     out = iteration / "benchmark.json"
-    out.write_text(json.dumps(benchmark, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_report(out, json.dumps(benchmark, indent=2, ensure_ascii=False) + "\n")
     print(f"wrote {out}")
     for c in CONFIGS:
         pr = summary[c]["pass_rate"]
